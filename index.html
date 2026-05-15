@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Markup — Lightweight HTML Editor</title>
+
+<!-- PWA -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f0f11">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Markup">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/icon-16.png">
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f0f11;
+    --surface: #17171a;
+    --surface2: #1e1e22;
+    --border: #2a2a30;
+    --border2: #38383f;
+    --text: #e8e8ec;
+    --text2: #888892;
+    --text3: #55555f;
+    --accent: #7c6af7;
+    --accent2: #a09af8;
+    --accent-dim: rgba(124,106,247,0.12);
+    --green: #4ade80;
+    --amber: #f59e0b;
+    --red: #f87171;
+    --sans: 'DM Sans', system-ui, sans-serif;
+    --radius: 6px;
+    --toolbar-h: 48px;
+    --statusbar-h: 28px;
+  }
+
+  html, body { height: 100%; width: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; overflow: hidden; }
+
+  /* ── TOOLBAR ── */
+  #toolbar {
+    height: var(--toolbar-h);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center;
+    gap: 0; padding: 0 12px;
+    flex-shrink: 0; z-index: 20; position: relative;
+  }
+
+  .logo {
+    font-family: 'Courier New', monospace;
+    font-size: 15px; font-weight: 400;
+    color: var(--text); letter-spacing: -0.03em;
+    margin-right: 20px;
+    display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+  }
+  .logo-dot { width: 7px; height: 7px; background: var(--accent); border-radius: 50%; box-shadow: 0 0 8px var(--accent); }
+
+  .toolbar-group { display: flex; align-items: center; gap: 2px; margin-right: 6px; }
+  .divider { width: 1px; height: 20px; background: var(--border2); margin: 0 8px; flex-shrink: 0; }
+
+  .btn {
+    height: 30px; padding: 0 10px;
+    border: none; border-radius: var(--radius);
+    background: transparent; color: var(--text2);
+    font-family: var(--sans); font-size: 12px; font-weight: 400;
+    cursor: pointer; display: flex; align-items: center; gap: 5px;
+    white-space: nowrap; transition: background 0.12s, color 0.12s; outline: none;
+  }
+  .btn:hover { background: var(--surface2); color: var(--text); }
+  .btn:active { background: var(--border); }
+  .btn.active-toggle { color: var(--accent2); background: var(--accent-dim); }
+  .btn-accent { background: var(--accent-dim); color: var(--accent2); border: 1px solid rgba(124,106,247,0.25); }
+  .btn-accent:hover { background: rgba(124,106,247,0.2); color: #c0bbff; }
+  .btn-icon { width: 30px; height: 30px; padding: 0; justify-content: center; }
+
+  .view-toggle { display: flex; gap: 2px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 2px; margin-left: auto; }
+  .vtab { height: 24px; padding: 0 10px; border-radius: 4px; border: none; background: transparent; color: var(--text3); font-family: var(--sans); font-size: 11px; cursor: pointer; transition: background 0.1s, color 0.1s; outline: none; }
+  .vtab:hover { color: var(--text2); }
+  .vtab.active { background: var(--surface); color: var(--text); border: 1px solid var(--border2); }
+
+  /* ── LAYOUT ── */
+  #app { display: flex; flex-direction: column; height: 100vh; }
+  #workspace { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+
+  /* ── EDITOR PANE ── */
+  #editor-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; border-right: 1px solid var(--border); }
+  #editor-pane.hidden { display: none; }
+
+  .pane-header {
+    height: 36px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; padding: 0 0 0 0;
+    gap: 0; flex-shrink: 0; overflow: hidden;
+  }
+
+  .pane-label { font-family: monospace; font-size: 10px; font-weight: 400; color: var(--text3); letter-spacing: 0.08em; text-transform: uppercase; padding: 0 12px; flex-shrink: 0; }
+
+  /* File tabs */
+  #file-tabs { display: flex; align-items: stretch; flex: 1; overflow-x: auto; scrollbar-width: none; height: 100%; }
+  #file-tabs::-webkit-scrollbar { display: none; }
+
+  .file-tab {
+    height: 100%; display: flex; align-items: center; gap: 6px;
+    padding: 0 12px; font-family: monospace; font-size: 11px; color: var(--text3);
+    cursor: pointer; border-right: 1px solid var(--border);
+    white-space: nowrap; transition: color 0.1s, background 0.1s;
+    background: var(--surface); user-select: none; flex-shrink: 0;
+    border-bottom: 2px solid transparent;
+  }
+  .file-tab:hover { color: var(--text2); background: var(--surface2); }
+  .file-tab.active { color: var(--text); background: var(--bg); border-bottom: 2px solid var(--accent); }
+  .file-tab .tab-close { width: 14px; height: 14px; border-radius: 3px; display: flex; align-items: center; justify-content: center; font-size: 14px; line-height: 1; color: var(--text3); transition: color 0.1s, background 0.1s; border: none; background: transparent; cursor: pointer; }
+  .file-tab .tab-close:hover { color: var(--red); background: rgba(248,113,113,0.15); }
+  .file-tab .tab-modified { width: 6px; height: 6px; background: var(--amber); border-radius: 50%; }
+
+  .type-badge { font-size: 9px; font-family: monospace; padding: 1px 4px; border-radius: 3px; letter-spacing: 0.05em; }
+  .type-html { background: rgba(239,68,68,0.15); color: #f87171; }
+  .type-css { background: rgba(59,130,246,0.15); color: #60a5fa; }
+  .type-js { background: rgba(245,158,11,0.2); color: #f59e0b; }
+  .type-ts { background: rgba(59,130,246,0.18); color: #38bdf8; }
+  .type-md { background: rgba(74,222,128,0.15); color: #4ade80; }
+  .type-other { background: var(--surface2); color: var(--text3); }
+
+  #editor-container { flex: 1; min-height: 0; position: relative; }
+
+  /* Monaco loading state */
+  #monaco-loading {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); z-index: 5; flex-direction: column; gap: 12px;
+  }
+  .loading-spinner { width: 20px; height: 20px; border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text { font-family: monospace; font-size: 11px; color: var(--text3); }
+
+  /* ── PREVIEW PANE ── */
+  #preview-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  #preview-pane.hidden { display: none; }
+
+  .preview-controls { margin-left: auto; display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+  .device-btn { width: 24px; height: 24px; border: none; border-radius: 4px; background: transparent; color: var(--text3); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: color 0.1s, background 0.1s; padding: 0; }
+  .device-btn:hover { color: var(--text2); background: var(--surface2); }
+  .device-btn.active { color: var(--accent2); background: var(--accent-dim); }
+
+  #preview-frame-wrap { flex: 1; display: flex; align-items: flex-start; justify-content: center; overflow: auto; background: var(--bg); min-height: 0; }
+  #preview-frame-wrap.device-mobile { padding: 20px; background: var(--surface); }
+  #preview-frame-wrap.device-tablet { padding: 20px; background: var(--surface); }
+
+  #preview-frame { width: 100%; height: 100%; border: none; background: white; display: block; }
+  #preview-frame-wrap.device-mobile #preview-frame { width: 375px; height: 812px; border-radius: 12px; border: 4px solid var(--border2); box-shadow: 0 0 60px rgba(0,0,0,0.5); overflow: hidden; flex-shrink: 0; }
+  #preview-frame-wrap.device-tablet #preview-frame { width: 768px; height: 600px; border-radius: 8px; border: 4px solid var(--border2); box-shadow: 0 0 60px rgba(0,0,0,0.5); flex-shrink: 0; }
+
+  /* ── RESIZER ── */
+  #resizer { width: 4px; background: transparent; cursor: col-resize; flex-shrink: 0; position: relative; transition: background 0.15s; z-index: 10; }
+  #resizer:hover, #resizer.dragging { background: var(--accent); }
+  #resizer::before { content: ''; position: absolute; left: -4px; right: -4px; top: 0; bottom: 0; }
+
+  /* ── STATUS BAR ── */
+  #statusbar { height: var(--statusbar-h); background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; padding: 0 14px; gap: 16px; flex-shrink: 0; }
+  .status-item { font-family: monospace; font-size: 11px; color: var(--text3); display: flex; align-items: center; gap: 5px; }
+  .status-sep { width: 1px; height: 12px; background: var(--border2); }
+  .status-right { margin-left: auto; }
+  .status-live { color: var(--green); }
+
+  /* ── EXPORT MODAL ── */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; z-index: 1000; opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+  .modal-overlay.open { opacity: 1; pointer-events: auto; }
+  .modal { background: var(--surface); border: 1px solid var(--border2); border-radius: 10px; padding: 24px; width: 480px; max-width: 90vw; box-shadow: 0 24px 80px rgba(0,0,0,0.6); }
+  .modal h2 { font-family: var(--sans); font-size: 15px; font-weight: 500; color: var(--text); margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
+  .modal p { font-size: 12px; color: var(--text2); margin-bottom: 16px; line-height: 1.6; }
+  .modal-row { display: flex; gap: 8px; margin-top: 16px; }
+  .export-option { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; transition: border-color 0.1s, background 0.1s; margin-bottom: 8px; color: var(--text2); font-size: 12px; background: var(--surface2); }
+  .export-option:hover { border-color: var(--accent); background: var(--accent-dim); color: var(--text); }
+  .export-option-icon { width: 32px; height: 32px; border-radius: 6px; display: flex; align-items: center; justify-content: center; background: var(--border); flex-shrink: 0; }
+
+  /* ── DROP ZONE ── */
+  #drop-zone { position: fixed; inset: 0; border: 3px dashed var(--accent); z-index: 999; display: none; align-items: center; justify-content: center; background: rgba(15,15,17,0.92); pointer-events: none; }
+  #drop-zone.active { display: flex; }
+  #drop-zone span { font-size: 18px; font-family: monospace; color: var(--accent2); }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text3); }
+
+  /* btn add tab */
+  #btn-add-tab { border-left: 1px solid var(--border); border-radius: 0; height: 100%; width: 32px; flex-shrink: 0; }
+  #btn-add-tab:hover { background: var(--surface2); color: var(--text); }
+</style>
+</head>
+<body>
+
+<div id="drop-zone"><span>↓ drop file to open</span></div>
+
+<div id="app">
+  <!-- toolbar -->
+  <div id="toolbar">
+    <div class="logo"><span class="logo-dot"></span>markup</div>
+    <div class="divider"></div>
+
+    <div class="toolbar-group">
+      <button class="btn" id="btn-new" title="New file (Ctrl+N)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/><line x1="8" y1="5" x2="8" y2="11"/><line x1="5" y1="8" x2="11" y2="8"/></svg>
+        New
+      </button>
+      <button class="btn" id="btn-open" title="Open file (Ctrl+O)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5h4l2 2h6v7H2z"/></svg>
+        Open
+      </button>
+      <button class="btn btn-accent" id="btn-save" title="Save file (Ctrl+S)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2h8l3 3v9a1 1 0 01-1 1H3a1 1 0 01-1-1V3a1 1 0 011-1z"/><rect x="5" y="9" width="6" height="5"/><rect x="5" y="2" width="5" height="4"/></svg>
+        Save
+      </button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="toolbar-group">
+      <button class="btn" id="btn-export">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8M5 7l3 3 3-3M3 12v2h10v-2"/></svg>
+        Export
+      </button>
+      <button class="btn" id="btn-format" title="Format document (Shift+Alt+F)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="2" y1="4" x2="14" y2="4"/><line x1="2" y1="8" x2="10" y2="8"/><line x1="2" y1="12" x2="12" y2="12"/></svg>
+        Format
+      </button>
+      <button class="btn" id="btn-minimap" title="Toggle minimap">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="8" height="12" rx="1"/><rect x="11" y="2" width="4" height="12" rx="1" opacity="0.5"/></svg>
+        Minimap
+      </button>
+      <button class="btn" id="btn-wrap" title="Toggle word wrap">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h12M2 8h8a3 3 0 010 6H8l2-2M8 14l2 2"/></svg>
+        Wrap
+      </button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="toolbar-group">
+      <button class="btn" id="btn-fs" title="Open folder from disk (File System Access API)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 4h5l1.5 2H15v8H1z"/></svg>
+        Open folder
+      </button>
+    </div>
+
+    <div class="view-toggle">
+      <button class="vtab active" id="vtab-split">Split</button>
+      <button class="vtab" id="vtab-editor">Editor</button>
+      <button class="vtab" id="vtab-preview">Preview</button>
+    </div>
+  </div>
+
+  <!-- workspace -->
+  <div id="workspace">
+
+    <!-- editor pane -->
+    <div id="editor-pane">
+      <div class="pane-header">
+        <span class="pane-label" style="border-right:1px solid var(--border)">Code</span>
+        <div id="file-tabs"></div>
+        <button class="btn btn-icon" id="btn-add-tab" title="New file">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="2" x2="8" y2="14"/><line x1="2" y1="8" x2="14" y2="8"/></svg>
+        </button>
+      </div>
+      <div id="editor-container">
+        <div id="monaco-loading">
+          <div class="loading-spinner"></div>
+          <span class="loading-text">Loading editor engine…</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- resizer -->
+    <div id="resizer"></div>
+
+    <!-- preview pane -->
+    <div id="preview-pane">
+      <div class="pane-header">
+        <span class="pane-label" style="padding-left:12px">Preview</span>
+        <div class="preview-controls">
+          <button class="device-btn active" id="dev-desktop" title="Desktop">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="14" height="10" rx="1"/><line x1="5" y1="14" x2="11" y2="14"/><line x1="8" y1="12" x2="8" y2="14"/></svg>
+          </button>
+          <button class="device-btn" id="dev-tablet" title="Tablet">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="1" width="12" height="14" rx="1"/><circle cx="8" cy="13" r="0.8" fill="currentColor"/></svg>
+          </button>
+          <button class="device-btn" id="dev-mobile" title="Mobile">
+            <svg width="12" height="14" viewBox="0 0 12 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="10" height="14" rx="1.5"/><line x1="4.5" y1="13" x2="7.5" y2="13"/></svg>
+          </button>
+          <div style="width:1px;height:14px;background:var(--border2);margin:0 4px;"></div>
+          <button class="device-btn" id="btn-refresh" title="Refresh preview">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 8A5.5 5.5 0 1 1 10 3.07"/><polyline points="14,2 14,6 10,6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="preview-frame-wrap">
+        <iframe id="preview-frame" sandbox="allow-scripts allow-modals allow-forms allow-same-origin"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- status bar -->
+  <div id="statusbar">
+    <div class="status-item">
+      <svg width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="var(--accent)"/></svg>
+      <span id="status-lang">HTML</span>
+    </div>
+    <div class="status-sep"></div>
+    <div class="status-item" id="status-pos">Ln 1, Col 1</div>
+    <div class="status-sep"></div>
+    <div class="status-item" id="status-chars">0 chars</div>
+    <div class="status-sep"></div>
+    <div class="status-item" id="status-encoding">UTF-8</div>
+    <div class="status-sep"></div>
+    <div class="status-item status-right status-live">⬤ live</div>
+  </div>
+</div>
+
+<!-- Export modal -->
+<div class="modal-overlay" id="export-modal">
+  <div class="modal">
+    <h2>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8M5 7l3 3 3-3M3 12v2h10v-2"/></svg>
+      Export files
+    </h2>
+    <p>Download your open files. Each saves to your downloads folder.</p>
+    <div id="export-options"></div>
+    <div class="modal-row">
+      <button class="btn" id="export-all-btn" style="flex:1;justify-content:center;height:34px;background:var(--accent-dim);color:var(--accent2);border:1px solid rgba(124,106,247,0.3);">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8M5 7l3 3 3-3M3 12v2h10v-2"/></svg>
+        Download all files
+      </button>
+      <button class="btn" id="export-close" style="flex-shrink:0">Close</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="file-input" style="display:none" multiple accept=".html,.htm,.css,.js,.jsx,.ts,.tsx,.json,.md,.txt,.svg,.xml">
+
+<!-- Monaco loader -->
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script>
+// ── Config ──────────────────────────────────────────────────────────
+// Sandboxed iframes (like Claude artifacts) block all worker instantiation.
+// Tell Monaco explicitly to skip workers and run language services on the
+// main thread. This avoids all blob-request and Script error noise.
+window.MonacoEnvironment = {
+  getWorker() {
+    // Inline stub worker — does nothing, but satisfies Monaco's worker API
+    // so it falls back gracefully to synchronous main-thread mode.
+    const blob = new Blob(['self.onmessage=function(){}'], { type: 'application/javascript' });
+    return new Worker(URL.createObjectURL(blob));
+  }
+};
+
+require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
+
+const DEFAULT_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Page</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 680px;
+      margin: 60px auto;
+      padding: 0 24px;
+      color: #1a1a1a;
+      line-height: 1.65;
+    }
+    h1 {
+      font-size: 2.2rem;
+      font-weight: 600;
+      margin-bottom: 12px;
+      letter-spacing: -0.02em;
+    }
+    p { color: #444; margin-bottom: 16px; }
+    .card {
+      background: #f5f5f7;
+      border-radius: 10px;
+      padding: 20px 24px;
+      margin-top: 28px;
+      border: 1px solid #e5e5e7;
+    }
+    .badge {
+      display: inline-block;
+      background: #6366f1;
+      color: white;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Hello, world ✦</h1>
+  <p>Start editing here, or open your own file. The preview updates live as you type.</p>
+  <div class="card">
+    <span class="badge">markup v2</span>
+    <p style="margin:0">Powered by Monaco — the same engine that runs VS Code. You get syntax highlighting, auto-close tags, find &amp; replace (Ctrl+F), and more.</p>
+  </div>
+</body>
+</html>`;
+
+// ── State ───────────────────────────────────────────────────────────
+function uid() { return '_' + Math.random().toString(36).slice(2, 9); }
+function ext(name) { const p = name.split('.'); return p.length > 1 ? p.pop().toLowerCase() : ''; }
+function langFromExt(e) {
+  const map = { html:'html', htm:'html', css:'css', js:'javascript', jsx:'javascript', ts:'typescript', tsx:'typescript', json:'json', md:'markdown', svg:'xml', xml:'xml', txt:'plaintext' };
+  return map[e] || 'plaintext';
+}
+function typeClass(name) {
+  const e = ext(name);
+  if (e==='html'||e==='htm') return 'type-html';
+  if (e==='css') return 'type-css';
+  if (e==='js'||e==='jsx') return 'type-js';
+  if (e==='ts'||e==='tsx') return 'type-ts';
+  if (e==='md') return 'type-md';
+  return 'type-other';
+}
+
+let files = [];
+let activeId = null;
+let monacoEditor = null;
+let monacoModels = {};
+let previewTimeout = null;
+let isResizing = false;
+let minimapOn = false;
+let wrapOn = false;
+let fsFileHandles = {};
+
+function activeFile() { return files.find(f => f.id === activeId); }
+
+function addFile(name, content) {
+  const id = uid();
+  const language = langFromExt(ext(name));
+  const model = monaco.editor.createModel(content, language);
+  model.onDidChangeContent(() => {
+    const f = files.find(x => x.id === id);
+    if (f) { f.modified = true; renderTabs(); schedulePreview(); }
+  });
+  monacoModels[id] = model;
+  files.push({ id, name, content, modified: false });
+  return id;
+}
+
+// ── Monaco init ─────────────────────────────────────────────────────
+require(['vs/editor/editor.main'], function() {
+  document.getElementById('monaco-loading').style.display = 'none';
+
+  // Define Markup dark theme
+  monaco.editor.defineTheme('markup-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [
+      { token: 'tag', foreground: 'f87171' },
+      { token: 'attribute.name', foreground: 'a78bfa' },
+      { token: 'attribute.value', foreground: '86efac' },
+      { token: 'string', foreground: '86efac' },
+      { token: 'comment', foreground: '4b5563', fontStyle: 'italic' },
+      { token: 'keyword', foreground: 'c084fc' },
+      { token: 'number', foreground: 'fb923c' },
+      { token: 'delimiter', foreground: '94a3b8' },
+      { token: 'type', foreground: '38bdf8' },
+      { token: 'variable', foreground: 'e8e8ec' },
+      { token: 'function', foreground: '60a5fa' },
+    ],
+    colors: {
+      'editor.background': '#0f0f11',
+      'editor.foreground': '#e8e8ec',
+      'editor.lineHighlightBackground': '#17171a',
+      'editor.selectionBackground': '#7c6af740',
+      'editor.selectionHighlightBackground': '#7c6af720',
+      'editorCursor.foreground': '#a09af8',
+      'editorLineNumber.foreground': '#38383f',
+      'editorLineNumber.activeForeground': '#55555f',
+      'editorIndentGuide.background': '#2a2a30',
+      'editorIndentGuide.activeBackground': '#38383f',
+      'editorWidget.background': '#17171a',
+      'editorWidget.border': '#2a2a30',
+      'editorSuggestWidget.background': '#17171a',
+      'editorSuggestWidget.border': '#2a2a30',
+      'editorSuggestWidget.selectedBackground': '#1e1e22',
+      'editorSuggestWidget.highlightForeground': '#a09af8',
+      'list.hoverBackground': '#1e1e22',
+      'list.activeSelectionBackground': '#1e1e22',
+      'scrollbarSlider.background': '#2a2a3080',
+      'scrollbarSlider.hoverBackground': '#38383f80',
+      'minimap.background': '#0f0f11',
+      'editorBracketMatch.background': '#7c6af720',
+      'editorBracketMatch.border': '#7c6af7',
+      'editorGutter.background': '#0f0f11',
+      'focusBorder': '#7c6af7',
+      'input.background': '#0f0f11',
+      'input.border': '#2a2a30',
+      'input.foreground': '#e8e8ec',
+      'inputOption.activeBorder': '#7c6af7',
+      'dropdown.background': '#17171a',
+      'dropdown.border': '#2a2a30',
+    }
+  });
+
+  monacoEditor = monaco.editor.create(document.getElementById('editor-container'), {
+    theme: 'markup-dark',
+    fontSize: 13,
+    fontFamily: "'Fira Code', 'Cascadia Code', 'Courier New', monospace",
+    fontLigatures: true,
+    lineHeight: 21,
+    minimap: { enabled: false },
+    wordWrap: 'off',
+    automaticLayout: true,
+    scrollBeyondLastLine: false,
+    renderWhitespace: 'selection',
+    bracketPairColorization: { enabled: true },
+    guides: { bracketPairs: true, indentation: true },
+    autoClosingBrackets: 'always',
+    autoClosingQuotes: 'always',
+    autoClosingTags: true,
+    autoIndent: 'full',
+    formatOnType: true,
+    formatOnPaste: true,
+    suggest: { showKeywords: true, showSnippets: true },
+    quickSuggestions: { other: true, comments: false, strings: true },
+    snippetSuggestions: 'top',
+    tabSize: 2,
+    insertSpaces: true,
+    renderLineHighlight: 'line',
+    cursorBlinking: 'smooth',
+    cursorSmoothCaretAnimation: 'on',
+    smoothScrolling: true,
+    mouseWheelZoom: true,
+    linkedEditing: true,
+    occurrencesHighlight: true,
+    selectionHighlight: true,
+    foldingStrategy: 'indentation',
+    showFoldingControls: 'mouseover',
+    padding: { top: 12, bottom: 12 },
+  });
+
+  // Track cursor position
+  monacoEditor.onDidChangeCursorPosition(e => {
+    document.getElementById('status-pos').textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`;
+  });
+
+  monacoEditor.onDidChangeModelContent(() => {
+    const model = monacoEditor.getModel();
+    if (model) {
+      const len = model.getValueLength();
+      document.getElementById('status-chars').textContent = `${len.toLocaleString()} chars`;
+    }
+  });
+
+  monacoEditor.onDidChangeModel(() => {
+    const f = activeFile();
+    if (f) document.getElementById('status-lang').textContent = langFromExt(ext(f.name)).toUpperCase();
+  });
+
+  // Keyboard shortcuts
+  monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCurrentFile());
+  monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyN, () => createNewFile());
+  monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyO, () => document.getElementById('file-input').click());
+
+  // Init with default file
+  const id = addFile('index.html', DEFAULT_HTML);
+  activeId = id;
+  monacoEditor.setModel(monacoModels[id]);
+  renderTabs();
+  schedulePreview(100);
+});
+
+// ── Tab rendering ───────────────────────────────────────────────────
+function renderTabs() {
+  const container = document.getElementById('file-tabs');
+  container.innerHTML = '';
+  files.forEach(f => {
+    const tab = document.createElement('div');
+    tab.className = 'file-tab' + (f.id === activeId ? ' active' : '');
+    tab.dataset.id = f.id;
+
+    const badge = document.createElement('span');
+    badge.className = 'type-badge ' + typeClass(f.name);
+    badge.textContent = (ext(f.name) || 'txt').toUpperCase();
+
+    const name = document.createElement('span');
+    name.textContent = f.name;
+
+    tab.appendChild(badge);
+    tab.appendChild(name);
+
+    if (f.modified) {
+      const dot = document.createElement('span');
+      dot.className = 'tab-modified';
+      tab.appendChild(dot);
+    }
+
+    if (files.length > 1) {
+      const close = document.createElement('button');
+      close.className = 'tab-close';
+      close.innerHTML = '×';
+      close.title = 'Close';
+      close.addEventListener('click', e => { e.stopPropagation(); closeFile(f.id); });
+      tab.appendChild(close);
+    }
+
+    tab.addEventListener('click', () => switchFile(f.id));
+    container.appendChild(tab);
+  });
+}
+
+function switchFile(id) {
+  activeId = id;
+  monacoEditor.setModel(monacoModels[id]);
+  const f = activeFile();
+  document.getElementById('status-lang').textContent = langFromExt(ext(f.name)).toUpperCase();
+  renderTabs();
+  schedulePreview(100);
+}
+
+function closeFile(id) {
+  const idx = files.findIndex(f => f.id === id);
+  if (idx === -1) return;
+  monacoModels[id].dispose();
+  delete monacoModels[id];
+  files.splice(idx, 1);
+  if (activeId === id && files.length > 0) {
+    activeId = files[Math.max(0, idx - 1)].id;
+    monacoEditor.setModel(monacoModels[activeId]);
+  }
+  renderTabs();
+  schedulePreview(100);
+}
+
+function createNewFile() {
+  if (!monacoEditor) return;
+  const name = 'untitled.html';
+  const id = addFile(name, DEFAULT_HTML);
+  activeId = id;
+  monacoEditor.setModel(monacoModels[id]);
+  renderTabs();
+  schedulePreview(100);
+}
+
+// ── Preview ─────────────────────────────────────────────────────────
+function schedulePreview(delay = 400) {
+  clearTimeout(previewTimeout);
+  previewTimeout = setTimeout(updatePreview, delay);
+}
+
+function updatePreview() {
+  if (!monacoEditor) return;
+  const f = activeFile();
+  if (!f) return;
+  const content = monacoEditor.getModel()?.getValue() || '';
+  const e = ext(f.name);
+  let html = '';
+
+  if (e === 'html' || e === 'htm') {
+    html = content;
+  } else if (e === 'css') {
+    html = `<!DOCTYPE html><html><head><style>${content}</style></head><body style="padding:20px;font-family:system-ui;color:#666;font-size:13px;"><p>CSS preview — styles applied to this page.</p></body></html>`;
+  } else if (e === 'js' || e === 'ts') {
+    html = `<!DOCTYPE html><html><head></head><body><pre id="out" style="font:13px/1.6 monospace;padding:20px;color:#1a1a1a;white-space:pre-wrap;"></pre><script>const _l=console.log;const out=document.getElementById('out');console.log=(...a)=>{out.textContent+=a.join(' ')+'\\n';_l(...a)};try{${content}}catch(e){out.textContent+='Error: '+e.message}<\/script></body></html>`;
+  } else if (e === 'md') {
+    html = `<!DOCTYPE html><html><head><style>body{font-family:system-ui;max-width:680px;margin:40px auto;padding:0 24px;color:#1a1a1a;line-height:1.7}h1,h2,h3{margin-top:1.5em}code{background:#f5f5f5;border-radius:3px;padding:1px 5px;font-size:.9em}pre{background:#f5f5f5;padding:16px;border-radius:6px;overflow-x:auto}pre code{background:none;padding:0}blockquote{border-left:3px solid #ddd;margin:0;padding-left:16px;color:#666}</style></head><body>${mdToHtml(content)}</body></html>`;
+  } else if (e === 'svg') {
+    html = `<!DOCTYPE html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f9f9f9;">${content}</body></html>`;
+  } else if (e === 'json') {
+    try { html = `<!DOCTYPE html><html><body><pre style="font:13px/1.6 monospace;padding:20px;color:#1a1a1a;white-space:pre-wrap;">${escHtml(JSON.stringify(JSON.parse(content), null, 2))}</pre></body></html>`; }
+    catch(err) { html = `<!DOCTYPE html><html><body><pre style="font:13px/1.6 monospace;padding:20px;color:#ef4444;">JSON parse error: ${escHtml(err.message)}</pre></body></html>`; }
+  } else {
+    html = `<!DOCTYPE html><html><body><pre style="font:13px/1.6 monospace;padding:20px;white-space:pre-wrap;color:#1a1a1a;">${escHtml(content)}</pre></body></html>`;
+  }
+
+  const frame = document.getElementById('preview-frame');
+  const doc = frame.contentDocument || frame.contentWindow.document;
+  doc.open(); doc.write(html); doc.close();
+}
+
+function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function mdToHtml(md) {
+  return '<p>' + md
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/^#{4} (.+)$/gm,'</p><h4>$1</h4><p>')
+    .replace(/^#{3} (.+)$/gm,'</p><h3>$1</h3><p>')
+    .replace(/^#{2} (.+)$/gm,'</p><h2>$1</h2><p>')
+    .replace(/^# (.+)$/gm,'</p><h1>$1</h1><p>')
+    .replace(/^> (.+)$/gm,'</p><blockquote>$1</blockquote><p>')
+    .replace(/```([\s\S]*?)```/g,'</p><pre><code>$1</code></pre><p>')
+    .replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g,'<em>$1</em>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2">$1</a>')
+    .replace(/\n\n/g,'</p><p>')
+    + '</p>';
+}
+
+// ── File IO ──────────────────────────────────────────────────────────
+document.getElementById('btn-new').addEventListener('click', createNewFile);
+document.getElementById('btn-add-tab').addEventListener('click', createNewFile);
+document.getElementById('btn-open').addEventListener('click', () => document.getElementById('file-input').click());
+
+document.getElementById('file-input').addEventListener('change', e => {
+  Array.from(e.target.files).forEach(readFile);
+  e.target.value = '';
+});
+
+function readFile(file) {
+  const reader = new FileReader();
+  reader.onload = ev => {
+    if (!monacoEditor) return;
+    const id = addFile(file.name, ev.target.result);
+    activeId = id;
+    monacoEditor.setModel(monacoModels[id]);
+    renderTabs();
+    schedulePreview(100);
+  };
+  reader.readAsText(file);
+}
+
+function saveCurrentFile() {
+  if (!monacoEditor) return;
+  const f = activeFile();
+  if (!f) return;
+  const content = monacoEditor.getModel()?.getValue() || '';
+  f.modified = false;
+  renderTabs();
+
+  // Use File System Access API if we have a handle
+  if (fsFileHandles[f.id]) {
+    fsFileHandles[f.id].createWritable().then(w => { w.write(content); w.close(); });
+    return;
+  }
+  downloadText(f.name, content);
+}
+
+document.getElementById('btn-save').addEventListener('click', saveCurrentFile);
+
+function downloadText(name, content) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// File System Access API — open folder
+document.getElementById('btn-fs').addEventListener('click', async () => {
+  if (!('showDirectoryPicker' in window)) {
+    alert('File System Access API not supported in this browser. Try Chrome or Edge.');
+    return;
+  }
+  try {
+    const dir = await window.showDirectoryPicker();
+    for await (const [name, handle] of dir.entries()) {
+      if (handle.kind !== 'file') continue;
+      const validExts = ['html','htm','css','js','jsx','ts','tsx','json','md','txt','svg'];
+      if (!validExts.includes(ext(name))) continue;
+      const file = await handle.getFile();
+      const content = await file.text();
+      if (!monacoEditor) return;
+      const id = addFile(name, content);
+      fsFileHandles[id] = handle;
+      activeId = id;
+      monacoEditor.setModel(monacoModels[id]);
+    }
+    renderTabs();
+    schedulePreview(100);
+  } catch(e) { /* user cancelled */ }
+});
+
+// ── Format ───────────────────────────────────────────────────────────
+document.getElementById('btn-format').addEventListener('click', () => {
+  if (!monacoEditor) return;
+  monacoEditor.getAction('editor.action.formatDocument')?.run();
+});
+
+// ── Minimap ──────────────────────────────────────────────────────────
+document.getElementById('btn-minimap').addEventListener('click', () => {
+  if (!monacoEditor) return;
+  minimapOn = !minimapOn;
+  monacoEditor.updateOptions({ minimap: { enabled: minimapOn } });
+  document.getElementById('btn-minimap').classList.toggle('active-toggle', minimapOn);
+});
+
+// ── Wrap ──────────────────────────────────────────────────────────────
+document.getElementById('btn-wrap').addEventListener('click', () => {
+  if (!monacoEditor) return;
+  wrapOn = !wrapOn;
+  monacoEditor.updateOptions({ wordWrap: wrapOn ? 'on' : 'off' });
+  document.getElementById('btn-wrap').classList.toggle('active-toggle', wrapOn);
+});
+
+// ── View toggle ───────────────────────────────────────────────────────
+document.querySelectorAll('.vtab').forEach(t => {
+  t.addEventListener('click', () => {
+    document.querySelectorAll('.vtab').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    const edP = document.getElementById('editor-pane');
+    const prP = document.getElementById('preview-pane');
+    const res = document.getElementById('resizer');
+    edP.classList.remove('hidden');
+    prP.classList.remove('hidden');
+    edP.style.flex = '1';
+    prP.style.flex = '1';
+    res.style.display = '';
+    if (t.id === 'vtab-editor') {
+      prP.classList.add('hidden');
+      res.style.display = 'none';
+    } else if (t.id === 'vtab-preview') {
+      edP.classList.add('hidden');
+      res.style.display = 'none';
+    }
+    setTimeout(() => monacoEditor?.layout(), 50);
+  });
+});
+
+// ── Device preview ─────────────────────────────────────────────────
+document.querySelectorAll('.device-btn[id^="dev-"]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.device-btn[id^="dev-"]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const wrap = document.getElementById('preview-frame-wrap');
+    wrap.className = '';
+    if (btn.id === 'dev-mobile') wrap.className = 'device-mobile';
+    if (btn.id === 'dev-tablet') wrap.className = 'device-tablet';
+  });
+});
+
+document.getElementById('btn-refresh').addEventListener('click', updatePreview);
+
+// ── Resizer ───────────────────────────────────────────────────────────
+const resizer = document.getElementById('resizer');
+const workspace = document.getElementById('workspace');
+resizer.addEventListener('mousedown', e => {
+  e.preventDefault();
+  isResizing = true;
+  resizer.classList.add('dragging');
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+  document.getElementById('preview-frame').style.pointerEvents = 'none';
+});
+document.addEventListener('mousemove', e => {
+  if (!isResizing) return;
+  const rect = workspace.getBoundingClientRect();
+  const pct = Math.min(85, Math.max(15, ((e.clientX - rect.left) / rect.width) * 100));
+  document.getElementById('editor-pane').style.flex = `0 0 ${pct}%`;
+  document.getElementById('preview-pane').style.flex = '1';
+  monacoEditor?.layout();
+});
+document.addEventListener('mouseup', () => {
+  if (!isResizing) return;
+  isResizing = false;
+  resizer.classList.remove('dragging');
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+  document.getElementById('preview-frame').style.pointerEvents = '';
+  monacoEditor?.layout();
+});
+
+// ── Export modal ──────────────────────────────────────────────────────
+document.getElementById('btn-export').addEventListener('click', () => {
+  const opts = document.getElementById('export-options');
+  opts.innerHTML = '';
+  files.forEach(f => {
+    const content = monacoModels[f.id]?.getValue() || f.content;
+    const div = document.createElement('div');
+    div.className = 'export-option';
+    div.innerHTML = `
+      <div class="export-option-icon"><span class="type-badge ${typeClass(f.name)}">${(ext(f.name)||'txt').toUpperCase()}</span></div>
+      <div style="flex:1">
+        <div style="font-weight:500;color:var(--text);margin-bottom:2px;font-family:monospace;font-size:12px;">${f.name}</div>
+        <div style="color:var(--text3);font-size:11px">${content.length.toLocaleString()} chars</div>
+      </div>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8M5 7l3 3 3-3M3 12v2h10v-2"/></svg>
+    `;
+    div.addEventListener('click', () => downloadText(f.name, content));
+    opts.appendChild(div);
+  });
+  document.getElementById('export-modal').classList.add('open');
+});
+
+document.getElementById('export-all-btn').addEventListener('click', async () => {
+  for (const f of files) {
+    const content = monacoModels[f.id]?.getValue() || f.content;
+    downloadText(f.name, content);
+    await new Promise(r => setTimeout(r, 120));
+  }
+});
+
+document.getElementById('export-close').addEventListener('click', () => document.getElementById('export-modal').classList.remove('open'));
+document.getElementById('export-modal').addEventListener('click', e => { if (e.target === document.getElementById('export-modal')) document.getElementById('export-modal').classList.remove('open'); });
+
+// ── Drag & drop ───────────────────────────────────────────────────────
+let dragCount = 0;
+const dropZone = document.getElementById('drop-zone');
+document.addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files')) { dragCount++; dropZone.classList.add('active'); } });
+document.addEventListener('dragleave', () => { dragCount--; if (dragCount <= 0) { dragCount = 0; dropZone.classList.remove('active'); } });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault(); dragCount = 0; dropZone.classList.remove('active');
+  Array.from(e.dataTransfer.files).forEach(readFile);
+});
+
+// ── Global keyboard ───────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key === 'n') { e.preventDefault(); createNewFile(); }
+  if (ctrl && e.key === 'o') { e.preventDefault(); document.getElementById('file-input').click(); }
+});
+
+// ── Service Worker ────────────────────────────────────────────────────
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js')
+      .then(reg => console.log('[Markup] SW registered:', reg.scope))
+      .catch(err => console.warn('[Markup] SW registration failed:', err));
+  });
+}
+</script>
+</body>
+</html>
