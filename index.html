@@ -191,6 +191,16 @@
   ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--text3); }
 
+  /* Click-to-jump line flash */
+  .markup-jump-flash {
+    background: rgba(124, 106, 247, 0.18) !important;
+    animation: jumpFlash 1.2s ease forwards;
+  }
+  @keyframes jumpFlash {
+    0%   { background: rgba(124, 106, 247, 0.35); }
+    100% { background: rgba(124, 106, 247, 0); }
+  }
+
   /* btn add tab */
   #btn-add-tab { border-left: 1px solid var(--border); border-radius: 0; height: 100%; width: 32px; flex-shrink: 0; }
   #btn-add-tab:hover { background: var(--surface2); color: var(--text); }
@@ -658,6 +668,77 @@ function schedulePreview(delay = 400) {
   previewTimeout = setTimeout(updatePreview, delay);
 }
 
+// ── Source map: stamp each opening tag with its line number ──────────
+function stampLineNumbers(html) {
+  let line = 1;
+  // Walk char by char, track line count, inject data-markup-line on opening tags
+  return html.replace(/(<)([a-zA-Z][a-zA-Z0-9]*)([\s\S]*?)(\/?>)/g, (match, lt, tag, attrs, close, offset, str) => {
+    // Count newlines up to this match to get accurate line number
+    const before = str.substring(0, offset);
+    const ln = (before.match(/\n/g) || []).length + 1;
+    // Skip self-closing and void tags — no point jumping to <br>, <img> etc.
+    const voids = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+    if (voids.test(tag) || close === '/>') return match;
+    // Don't double-stamp
+    if (attrs.includes('data-markup-line')) return match;
+    return `${lt}${tag}${attrs} data-markup-line="${ln}"${close}`;
+  });
+}
+
+// ── Inspector script injected into every HTML preview ───────────────
+const INSPECTOR_SCRIPT = `
+<script id="__markup_inspector__">
+(function() {
+  var active = null;
+  var overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;pointer-events:none;background:rgba(124,106,247,0.15);border:1.5px solid rgba(124,106,247,0.7);border-radius:2px;z-index:99999;transition:all 0.08s ease;box-sizing:border-box;display:none;';
+  
+  var label = document.createElement('div');
+  label.style.cssText = 'position:fixed;background:#7c6af7;color:white;font:11px/1 monospace;padding:3px 6px;border-radius:3px;z-index:100000;pointer-events:none;display:none;white-space:nowrap;';
+  
+  document.addEventListener('DOMContentLoaded', function() {
+    document.body.appendChild(overlay);
+    document.body.appendChild(label);
+  });
+
+  // Use capture so we intercept before any page handlers
+  document.addEventListener('mouseover', function(e) {
+    var el = e.target;
+    if (el === document.body || el === document.documentElement) return;
+    // Walk up to find nearest stamped ancestor
+    while (el && !el.dataset.markupLine) el = el.parentElement;
+    if (!el || !el.dataset.markupLine) { overlay.style.display = 'none'; label.style.display = 'none'; return; }
+    active = el;
+    var r = el.getBoundingClientRect();
+    overlay.style.display = 'block';
+    overlay.style.left = r.left + 'px';
+    overlay.style.top = r.top + 'px';
+    overlay.style.width = r.width + 'px';
+    overlay.style.height = r.height + 'px';
+    label.style.display = 'block';
+    label.style.left = r.left + 'px';
+    label.style.top = Math.max(0, r.top - 20) + 'px';
+    label.textContent = '<' + el.tagName.toLowerCase() + '> · line ' + el.dataset.markupLine;
+  }, true);
+
+  document.addEventListener('mouseout', function(e) {
+    if (!e.relatedTarget || e.relatedTarget === document.documentElement) {
+      overlay.style.display = 'none';
+      label.style.display = 'none';
+    }
+  }, true);
+
+  document.addEventListener('click', function(e) {
+    var el = e.target;
+    while (el && !el.dataset.markupLine) el = el.parentElement;
+    if (!el || !el.dataset.markupLine) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.parent.postMessage({ type: 'markup-jump', line: parseInt(el.dataset.markupLine), tag: el.tagName.toLowerCase() }, '*');
+  }, true);
+})();
+<\/script>`;
+
 function updatePreview() {
   if (!monacoEditor) return;
   const f = activeFile();
@@ -667,7 +748,12 @@ function updatePreview() {
   let html = '';
 
   if (e === 'html' || e === 'htm') {
-    html = content;
+    // Stamp line numbers then inject inspector
+    const stamped = stampLineNumbers(content);
+    // Inject inspector script just before </body> or at end
+    html = stamped.includes('</body>')
+      ? stamped.replace('</body>', INSPECTOR_SCRIPT + '</body>')
+      : stamped + INSPECTOR_SCRIPT;
   } else if (e === 'css') {
     html = `<!DOCTYPE html><html><head><style>${content}</style></head><body style="padding:20px;font-family:system-ui;color:#666;font-size:13px;"><p>CSS preview — styles applied to this page.</p></body></html>`;
   } else if (e === 'js' || e === 'ts') {
@@ -687,6 +773,30 @@ function updatePreview() {
   const doc = frame.contentDocument || frame.contentWindow.document;
   doc.open(); doc.write(html); doc.close();
 }
+
+// ── Listen for click-to-jump messages from the preview iframe ────────
+window.addEventListener('message', e => {
+  if (!monacoEditor) return;
+  if (e.data?.type !== 'markup-jump') return;
+  const line = e.data.line;
+  if (!line) return;
+
+  // Reveal line, center it, then flash highlight and set cursor
+  monacoEditor.revealLineInCenter(line);
+  monacoEditor.setPosition({ lineNumber: line, column: 1 });
+  monacoEditor.focus();
+
+  // Flash the line with a decoration that fades out
+  const decs = monacoEditor.deltaDecorations([], [{
+    range: new monaco.Range(line, 1, line, 1),
+    options: {
+      isWholeLine: true,
+      className: 'markup-jump-flash',
+      overviewRuler: { color: '#7c6af7', position: monaco.editor.OverviewRulerLane.Full }
+    }
+  }]);
+  setTimeout(() => monacoEditor.deltaDecorations(decs, []), 1200);
+});
 
 function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
@@ -708,20 +818,48 @@ function mdToHtml(md) {
 }
 
 // ── File IO ──────────────────────────────────────────────────────────
+const HAS_FSA = 'showOpenFilePicker' in window;
+const VALID_EXTS = ['html','htm','css','js','jsx','ts','tsx','json','md','txt','svg','xml'];
+const FILE_TYPES = [{ description: 'Web files', accept: { 'text/plain': VALID_EXTS.map(e => '.' + e) } }];
+
 document.getElementById('btn-new').addEventListener('click', createNewFile);
 document.getElementById('btn-add-tab').addEventListener('click', createNewFile);
-document.getElementById('btn-open').addEventListener('click', () => document.getElementById('file-input').click());
+
+// ── Open file(s) ───────────────────────────────────────────────────
+document.getElementById('btn-open').addEventListener('click', async () => {
+  if (HAS_FSA) {
+    try {
+      const handles = await window.showOpenFilePicker({ multiple: true, types: FILE_TYPES });
+      for (const handle of handles) await openFromHandle(handle);
+    } catch(e) { /* cancelled */ }
+  } else {
+    document.getElementById('file-input').click();
+  }
+});
 
 document.getElementById('file-input').addEventListener('change', e => {
-  Array.from(e.target.files).forEach(readFile);
+  Array.from(e.target.files).forEach(f => readLegacyFile(f, null));
   e.target.value = '';
 });
 
-function readFile(file) {
+async function openFromHandle(handle) {
+  if (!monacoEditor) return;
+  const file = await handle.getFile();
+  const content = await file.text();
+  const id = addFile(file.name, content);
+  fsFileHandles[id] = handle;
+  activeId = id;
+  monacoEditor.setModel(monacoModels[id]);
+  renderTabs();
+  schedulePreview(100);
+}
+
+function readLegacyFile(file, handle) {
   const reader = new FileReader();
   reader.onload = ev => {
     if (!monacoEditor) return;
     const id = addFile(file.name, ev.target.result);
+    if (handle) fsFileHandles[id] = handle;
     activeId = id;
     monacoEditor.setModel(monacoModels[id]);
     renderTabs();
@@ -730,23 +868,64 @@ function readFile(file) {
   reader.readAsText(file);
 }
 
-function saveCurrentFile() {
+// ── Save (Ctrl+S) ──────────────────────────────────────────────────
+async function saveCurrentFile() {
   if (!monacoEditor) return;
   const f = activeFile();
   if (!f) return;
   const content = monacoEditor.getModel()?.getValue() || '';
-  f.modified = false;
-  renderTabs();
 
-  // Use File System Access API if we have a handle
+  // We have a file handle — write directly back to disk
   if (fsFileHandles[f.id]) {
-    fsFileHandles[f.id].createWritable().then(w => { w.write(content); w.close(); });
+    try {
+      const writable = await fsFileHandles[f.id].createWritable();
+      await writable.write(content);
+      await writable.close();
+      f.modified = false;
+      renderTabs();
+      flashSaved();
+    } catch(e) {
+      console.warn('[Markup] Save failed:', e);
+    }
     return;
   }
-  downloadText(f.name, content);
+
+  // No handle — use Save As to get one (Chrome/Edge) or fall back to download
+  if (HAS_FSA) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: f.name,
+        types: FILE_TYPES
+      });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      // Store handle so future Ctrl+S saves in place
+      fsFileHandles[f.id] = handle;
+      // Update tab name to match saved filename
+      f.name = handle.name;
+      f.modified = false;
+      renderTabs();
+      flashSaved();
+    } catch(e) { /* cancelled */ }
+  } else {
+    // Legacy fallback — download
+    downloadText(f.name, content);
+    f.modified = false;
+    renderTabs();
+  }
 }
 
 document.getElementById('btn-save').addEventListener('click', saveCurrentFile);
+
+// Brief "Saved" flash on the save button
+function flashSaved() {
+  const btn = document.getElementById('btn-save');
+  const orig = btn.innerHTML;
+  btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="2,8 6,12 14,4"/></svg> Saved`;
+  btn.style.color = 'var(--green)';
+  setTimeout(() => { btn.innerHTML = orig; btn.style.color = ''; }, 1800);
+}
 
 function downloadText(name, content) {
   const a = document.createElement('a');
@@ -756,29 +935,32 @@ function downloadText(name, content) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// File System Access API — open folder
+// ── Open folder ────────────────────────────────────────────────────
 document.getElementById('btn-fs').addEventListener('click', async () => {
   if (!('showDirectoryPicker' in window)) {
-    alert('File System Access API not supported in this browser. Try Chrome or Edge.');
+    alert('File System Access API not supported in this browser.\nUse Chrome or Edge for native file access.');
     return;
   }
   try {
-    const dir = await window.showDirectoryPicker();
+    const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+    let firstId = null;
     for await (const [name, handle] of dir.entries()) {
       if (handle.kind !== 'file') continue;
-      const validExts = ['html','htm','css','js','jsx','ts','tsx','json','md','txt','svg'];
-      if (!validExts.includes(ext(name))) continue;
+      if (!VALID_EXTS.includes(ext(name))) continue;
       const file = await handle.getFile();
       const content = await file.text();
       if (!monacoEditor) return;
       const id = addFile(name, content);
       fsFileHandles[id] = handle;
-      activeId = id;
-      monacoEditor.setModel(monacoModels[id]);
+      if (!firstId) firstId = id;
+    }
+    if (firstId) {
+      activeId = firstId;
+      monacoEditor.setModel(monacoModels[firstId]);
     }
     renderTabs();
     schedulePreview(100);
-  } catch(e) { /* user cancelled */ }
+  } catch(e) { /* cancelled */ }
 });
 
 // ── Format ───────────────────────────────────────────────────────────
@@ -909,9 +1091,23 @@ const dropZone = document.getElementById('drop-zone');
 document.addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files')) { dragCount++; dropZone.classList.add('active'); } });
 document.addEventListener('dragleave', () => { dragCount--; if (dragCount <= 0) { dragCount = 0; dropZone.classList.remove('active'); } });
 document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => {
+document.addEventListener('drop', async e => {
   e.preventDefault(); dragCount = 0; dropZone.classList.remove('active');
-  Array.from(e.dataTransfer.files).forEach(readFile);
+  // Use FSA DataTransferItem API for write-back handles if available
+  if (e.dataTransfer.items && HAS_FSA) {
+    for (const item of e.dataTransfer.items) {
+      if (item.kind !== 'file') continue;
+      try {
+        const handle = await item.getAsFileSystemHandle();
+        if (handle?.kind === 'file') { await openFromHandle(handle); continue; }
+      } catch {}
+      // fallback
+      const file = item.getAsFile();
+      if (file) readLegacyFile(file, null);
+    }
+  } else {
+    Array.from(e.dataTransfer.files).forEach(f => readLegacyFile(f, null));
+  }
 });
 
 // ── Global keyboard ───────────────────────────────────────────────────
